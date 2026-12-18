@@ -11,7 +11,10 @@ import { toNodeHandler } from "better-auth/node"
 
 import { env } from "./config/env.js"
 
+import { logger } from "./config/logger.js"
+
 export const app = express()
+
 
 const allowedOrigins = env.CLIENT_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean)
 
@@ -35,3 +38,7 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id"]
 }))
+
+const createPinoHttp = pinoHttp as unknown as (options: {logger: typeof logger}) => RequestHandler
+
+app.use(createPinoHttp({logger}))
