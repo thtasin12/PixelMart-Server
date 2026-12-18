@@ -6,8 +6,9 @@ const optionalUrl = z.string().trim().optional().or(z.literal(""))
 
 const envSchema = z.object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-    PORT: z.coerce.number().int().min(1).max(655535).default(4000), CLIENT_ORIGIN: z.string().refine((value) => value.split(",").every((origin) => z.string().url().safeParse(origin.trim()).success),
-    "CLIENT_ORIGIN must contain valid comma-separated URLs"),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000), 
+    CLIENT_ORIGIN: z.string().refine((value) => value.split(",").every((origin) => z.string().url().safeParse(origin.trim()).success),
+        "CLIENT_ORIGIN must contain valid comma-separated URLs"),
     PUBLIC_APP_URL: z.string().url(),
     PUBLIC_API_URL: z.string(),
     TRUST_PROXY: z.string().default("false").transform((value) => value === "true"),
@@ -22,6 +23,7 @@ const envSchema = z.object({
     GOOGLE_CLIENT_ID: z.string(),
     GOOGLE_CLIENT_SECRET: z.string(),
     GEMINI_API_KEY: z.string(),
+    GEMINI_MODEL: z.string().default("gemini-2.5-flash"),
     SSLCOMMERZ_STORE_ID: z.string(),
     SSLCOMMERZ_STORE_PASSWORD: z.string,
     SSLCOMMERZ_IS_LIVE: z.string().transform((value) => value === "true"),
@@ -33,7 +35,7 @@ const envSchema = z.object({
 
 const parsed = envSchema.safeParse(process.env)
 
-if(!parsed.success) {
+if (!parsed.success) {
     console.error("Invalid server environment: ", z.treeifyError(parsed.error))
     process.exit(1)
 }
