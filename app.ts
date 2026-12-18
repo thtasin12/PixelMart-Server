@@ -1,4 +1,4 @@
-import express , {type RequestHandler} from "express"
+import express, { type RequestHandler } from "express"
 
 import cors from "cors"
 import helmet from "helmet"
@@ -12,6 +12,8 @@ import { toNodeHandler } from "better-auth/node"
 import { env } from "./config/env.js"
 
 import { logger } from "./config/logger.js"
+import { auth } from "./config/auth.js"
+import { success } from "zod"
 
 export const app = express()
 
@@ -30,15 +32,37 @@ app.use(helmet({
 
 app.use(cors({
     origin(origin, callback) {
-        if(!origin || allowedOrigins.includes(origin)) return callback(null, true)
-        
+        if (!origin || allowedOrigins.includes(origin)) return callback(null, true)
+
         return callback(new Error("Origin is not allowed by CORS"))
-    }, 
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id"]
 }))
 
-const createPinoHttp = pinoHttp as unknown as (options: {logger: typeof logger}) => RequestHandler
+const createPinoHttp = pinoHttp as unknown as (options: { logger: typeof logger }) => RequestHandler
 
-app.use(createPinoHttp({logger}))
+app.use(createPinoHttp({ logger }))
+
+app.all("/api/auth/*splat", toNodeHandler(auth))
+
+app.use(express.json({ limit: "1mb" }))
+
+app.use(express.urlencoded({
+    extended: false,
+    limit: "32kb"
+}))
+
+app.get("/", (_req, res) => res.status(200).json({
+    success: true,
+    service: "PixelMart API",
+    health: "/api/v1/health/live"
+}))
+
+app.use("/api/v1/payments/checkout", rateLimit({ 
+    windowMs: 60_000, 
+    limit: 5, 
+    standardHeaders: "draft-8", 
+    legacyHeaders: false 
+}))
