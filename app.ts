@@ -13,7 +13,8 @@ import { env } from "./config/env.js"
 
 import { logger } from "./config/logger.js"
 import { auth } from "./config/auth.js"
-import { success } from "zod"
+
+import { aiRouter } from "./modules/ai/ai.routes.js"
 
 export const app = express()
 
@@ -66,3 +67,10 @@ app.use("/api/v1/payments/checkout", rateLimit({
     standardHeaders: "draft-8", 
     legacyHeaders: false 
 }))
+
+app.use("/api/v1/ai", rateLimit({ 
+    windowMs: 60_000, 
+    limit: 12, 
+    standardHeaders: "draft-8", 
+    legacyHeaders: false 
+}), aiRouter)
