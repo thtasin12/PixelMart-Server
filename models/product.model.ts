@@ -153,6 +153,34 @@ const productSchema = new Schema<ProductShape>(
     }
 )
 
+
+productSchema.index({ 
+    status: 1, 
+    category: 1, 
+    createdAt: -1 
+})
+productSchema.index({ 
+    status: 1, 
+    regularPrice: 1, 
+    ratingAverage: -1 
+})
+productSchema.index({ 
+    status: 1, 
+    totalSales: -1 
+})
+productSchema.index({
+  name: "text",
+  shortDescription: "text",
+  description: "text",
+  tags: "text",
+  sellerName: "text",
+})
+productSchema.index({ 
+    sellerId: 1, 
+    status: 1, 
+    createdAt: -1 
+})
+
 export const Product =
     (mongoose.models.Product as mongoose.Model<ProductShape> | undefined) ??
     mongoose.model<ProductShape>("Product", productSchema, "products")
