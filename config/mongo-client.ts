@@ -10,3 +10,11 @@ export const mongoClient = new MongoClient(env.MONGODB_URI, {
 })
 
 export const authDb = mongoClient.db(env.DB_NAME)
+
+export async function connectAuthDatabase(): Promise<void> {
+  await mongoClient.connect();
+}
+
+export async function disconnectAuthDatabase(): Promise<void> {
+  await mongoClient.close();
+}
