@@ -15,6 +15,7 @@ import { logger } from "./config/logger.js"
 import { auth } from "./config/auth.js"
 
 import { aiRouter } from "./modules/ai/ai.routes.js"
+import { contactRouter } from "./modules/contact/contact.routes.js"
 
 export const app = express()
 
@@ -74,3 +75,10 @@ app.use("/api/v1/ai", rateLimit({
     standardHeaders: "draft-8", 
     legacyHeaders: false 
 }), aiRouter)
+
+app.use("/api/v1/contact", rateLimit({ 
+    windowMs: 15 * 60_000, 
+    limit: 5, 
+    standardHeaders: "draft-8", 
+    legacyHeaders: false 
+}), contactRouter)
