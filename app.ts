@@ -93,6 +93,7 @@ app.use("/api/v1/contact", rateLimit({
 }), contactRouter)
 
 app.use("/api/v1/health", healthRouter)
+
 app.use("/api/v1/products", productsRouter)
 app.use("/api/v1/sellers", sellersRouter)
 
