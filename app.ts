@@ -18,6 +18,7 @@ import { aiRouter } from "./modules/ai/ai.routes.js"
 import { contactRouter } from "./modules/contact/contact.routes.js"
 import { healthRouter } from "./modules/health/health.routes.js"
 import { productsRouter } from "./modules/products/products.routes.js"
+import { sellersRouter } from "./modules/sellers/sellers.routes.js"
 
 export const app = express()
 
@@ -87,3 +88,4 @@ app.use("/api/v1/contact", rateLimit({
 
 app.use("/api/v1/health", healthRouter)
 app.use("/api/v1/products", productsRouter)
+app.use("/api/v1/sellers", sellersRouter)
