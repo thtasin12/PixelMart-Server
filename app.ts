@@ -19,6 +19,12 @@ import { contactRouter } from "./modules/contact/contact.routes.js"
 import { healthRouter } from "./modules/health/health.routes.js"
 import { productsRouter } from "./modules/products/products.routes.js"
 import { sellersRouter } from "./modules/sellers/sellers.routes.js"
+import { ordersRouter } from "./modules/orders/orders.routes.js"
+import { adminRouter } from "./modules/admin/admin.routes.js"
+import { paymentsRouter } from "./modules/payments/payments.routes.js"
+import { storageRouter } from "./modules/storage/storage.routes.js"
+import { profileRouter } from "./modules/profile/profile.routes.js"
+import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js"
 
 export const app = express()
 
@@ -89,3 +95,14 @@ app.use("/api/v1/contact", rateLimit({
 app.use("/api/v1/health", healthRouter)
 app.use("/api/v1/products", productsRouter)
 app.use("/api/v1/sellers", sellersRouter)
+
+app.use("/api/v1/orders", ordersRouter)
+
+app.use("/api/v1/admin", adminRouter);
+
+app.use("/api/v1/payments", paymentsRouter)
+
+
+app.use("/api/v1/storage", storageRouter)
+app.use("/api/v1/profile", profileRouter)
+app.use("/api/v1/dashboard", dashboardRouter)
