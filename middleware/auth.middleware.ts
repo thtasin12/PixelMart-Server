@@ -36,3 +36,11 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
         next(error)
     }
 }
+
+export function allowRoles(...roles: Array<"admin" | "seller" | "buyer">): RequestHandler {
+  return (req, _res, next) => {
+    if (!req.authUser) return next(new AppError(401, "Authentication required."))
+    if (!roles.includes(req.authUser.role)) return next(new AppError(403, "You do not have permission to access this resource."))
+    next()
+  }
+}
