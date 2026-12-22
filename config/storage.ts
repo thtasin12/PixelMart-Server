@@ -9,6 +9,8 @@ export const storageRoot = path.resolve(
   env.LOCAL_STORAGE_DIR
 )
 
+export const storageProvider = env.STORAGE_PROVIDER
+
 export function resolveStorageKey(storageKey: string): string {
   if (
     typeof storageKey !== "string" ||
