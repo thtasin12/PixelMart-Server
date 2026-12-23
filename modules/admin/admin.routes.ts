@@ -972,7 +972,13 @@ adminRouter.get("/payments", async (req, res) => {
 
     filter.$or = [
       {
-        sslTranId: {
+        stripeSessionId: {
+          $regex: escaped,
+          $options: "i",
+        },
+      },
+      {
+        stripePaymentIntentId: {
           $regex: escaped,
           $options: "i",
         },
@@ -990,7 +996,7 @@ adminRouter.get("/payments", async (req, res) => {
     filter as any,
   )
     .select(
-      "orderId buyerId buyerName buyerEmail status subtotal currency paymentProvider sslTranId paymentReviewStatus paidAt createdAt +paymentValidation",
+      "orderId buyerId buyerName buyerEmail status subtotal currency paymentProvider +stripeSessionId +stripePaymentIntentId paymentReviewStatus paidAt createdAt +paymentValidation",
     )
     .sort({ createdAt: -1 })
     .limit(100)

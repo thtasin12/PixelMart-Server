@@ -44,12 +44,10 @@ export interface MarketplaceRecordShape {
     commission?: number
     netAmount?: number
     currency?: string
-    paymentProvider?: "sslcommerz"
+    paymentProvider?: "stripe"
     paymentReviewStatus?: "none" | "manual_review"
-    sslTranId?: string
-    sslSessionKey?: string
-    sslValId?: string
-    sslBankTranId?: string
+    stripeSessionId?: string
+    stripePaymentIntentId?: string
     paymentValidation?: unknown
     paidAt?: Date
     processedWebhookIds?: string[]
@@ -142,29 +140,24 @@ const marketplaceRecordSchema = new Schema<MarketplaceRecordShape>(
         },
         paymentProvider: { 
             type: String, 
-            enum: ["sslcommerz"], 
-            default: "sslcommerz" 
+            enum: ["stripe"], 
+            default: "stripe" 
         },
         paymentReviewStatus: { 
             type: String, 
             enum: ["none", "manual_review"], 
             default: "none" 
         },
-        sslTranId: { 
+        stripeSessionId: { 
             type: String, 
             index: true, 
-            sparse: true 
-        },
-        sslSessionKey: { 
-            type: String, 
+            sparse: true,
             select: false 
         },
-        sslValId: { 
+        stripePaymentIntentId: { 
             type: String, 
-            select: false 
-        },
-        sslBankTranId: { 
-            type: String, 
+            index: true, 
+            sparse: true,
             select: false 
         },
         paymentValidation: { 

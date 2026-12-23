@@ -21,10 +21,11 @@ import { productsRouter } from "./modules/products/products.routes.js"
 import { sellersRouter } from "./modules/sellers/sellers.routes.js"
 import { ordersRouter } from "./modules/orders/orders.routes.js"
 import { adminRouter } from "./modules/admin/admin.routes.js"
-import { paymentsRouter } from "./modules/payments/payments.routes.js"
+import { paymentsRouter, stripeWebhookHandler } from "./modules/payments/payments.routes.js"
 import { storageRouter } from "./modules/storage/storage.routes.js"
 import { profileRouter } from "./modules/profile/profile.routes.js"
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js"
+import { errorHandler } from "./middleware/error-handler.middleware.js"
 
 export const app = express()
 
@@ -57,6 +58,12 @@ const createPinoHttp = pinoHttp as unknown as (options: { logger: typeof logger 
 app.use(createPinoHttp({ logger }))
 
 app.all("/api/auth/*splat", toNodeHandler(auth))
+
+app.post(
+    "/api/v1/payments/stripe/webhook",
+    express.raw({ type: "application/json", limit: "2mb" }),
+    stripeWebhookHandler
+)
 
 app.use(express.json({ limit: "1mb" }))
 
@@ -107,3 +114,5 @@ app.use("/api/v1/payments", paymentsRouter)
 app.use("/api/v1/storage", storageRouter)
 app.use("/api/v1/profile", profileRouter)
 app.use("/api/v1/dashboard", dashboardRouter)
+
+app.use(errorHandler)

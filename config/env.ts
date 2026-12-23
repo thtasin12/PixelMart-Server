@@ -22,12 +22,50 @@ const envSchema = z.object({
     GOOGLE_CLIENT_SECRET: z.string(),
     GEMINI_API_KEY: z.string(),
     GEMINI_MODEL: z.string().default("gemini-2.5-flash"),
-    SSLCOMMERZ_STORE_ID: z.string().optional().default(""),
-    SSLCOMMERZ_STORE_PASSWORD: z.string().optional().default(""),
-    SSLCOMMERZ_IS_LIVE: z.string().transform((value) => value === "true"),
-    SSLCOMMERZ_CURRENCY: z.enum(["BDT", "USD", "EUR", "INR"]).default("BDT"),
+    STRIPE_SECRET_KEY: z.string().trim().optional().default(""),
+    STRIPE_WEBHOOK_SECRET: z.string().trim().optional().default(""),
+    STRIPE_CURRENCY: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .pipe(z.enum(["BDT", "USD", "EUR", "INR"]))
+        .default("BDT"),
     STORAGE_PROVIDER: z.enum(["local"]),
     LOCAL_STORAGE_DIR: z.string().min(1)
+}).superRefine((data, ctx) => {
+    if (data.STRIPE_SECRET_KEY && !data.STRIPE_SECRET_KEY.startsWith("sk_")) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["STRIPE_SECRET_KEY"],
+            message: "STRIPE_SECRET_KEY must start with sk_",
+        })
+    }
+
+    if (data.STRIPE_WEBHOOK_SECRET && !data.STRIPE_WEBHOOK_SECRET.startsWith("whsec_")) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["STRIPE_WEBHOOK_SECRET"],
+            message: "STRIPE_WEBHOOK_SECRET must start with whsec_",
+        })
+    }
+
+    if (data.NODE_ENV === "production") {
+        if (!data.STRIPE_SECRET_KEY) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["STRIPE_SECRET_KEY"],
+                message: "STRIPE_SECRET_KEY is required in production",
+            })
+        }
+
+        if (!data.STRIPE_WEBHOOK_SECRET) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["STRIPE_WEBHOOK_SECRET"],
+                message: "STRIPE_WEBHOOK_SECRET is required in production",
+            })
+        }
+    }
 })
 
 const parsed = envSchema.safeParse(process.env)
