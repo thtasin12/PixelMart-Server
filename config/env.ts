@@ -2,8 +2,6 @@ import "dotenv/config"
 
 import { z } from "zod"
 
-const optionalUrl = z.string().trim().optional().or(z.literal(""))
-
 const envSchema = z.object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000), 
@@ -28,7 +26,6 @@ const envSchema = z.object({
     SSLCOMMERZ_STORE_PASSWORD: z.string().optional().default(""),
     SSLCOMMERZ_IS_LIVE: z.string().transform((value) => value === "true"),
     SSLCOMMERZ_CURRENCY: z.enum(["BDT", "USD", "EUR", "INR"]).default("BDT"),
-    REDIS_URL: optionalUrl,
     STORAGE_PROVIDER: z.enum(["local"]),
     LOCAL_STORAGE_DIR: z.string().min(1)
 })
