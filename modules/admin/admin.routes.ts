@@ -122,6 +122,161 @@ const bootstrapPasswordLimiter = rateLimit({
   },
 });
 
+const passwordChangeLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many password change attempts. Please try again later.",
+  },
+});
+
+const sessionActionLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many session management requests. Please try again later.",
+  },
+});
+
+const adminProfileUpdateSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Full name must be at least 2 characters.")
+      .max(80, "Full name must be at most 80 characters.")
+      .optional(),
+    image: z
+      .string()
+      .trim()
+      .refine((value) => {
+        if (value === "") return true;
+        try {
+          const parsed = new URL(value);
+          return parsed.protocol === "https:" || parsed.protocol === "http:";
+        } catch {
+          return false;
+        }
+      }, "Avatar must be a valid http:// or https:// URL.")
+      .optional(),
+    phone: z
+      .string()
+      .trim()
+      .max(30, "Phone number must be at most 30 characters.")
+      .optional(),
+    bio: z
+      .string()
+      .trim()
+      .max(500, "Bio must be at most 500 characters.")
+      .optional(),
+  })
+  .strict();
+
+const adminPasswordChangeSchema = z
+  .object({
+    currentPassword: z
+      .string()
+      .min(1, "Current password is required.")
+      .max(128, "Password must be at most 128 characters."),
+    newPassword: z
+      .string()
+      .min(6, "New password must be at least 6 characters.")
+      .max(128, "New password must be at most 128 characters."),
+    revokeOtherSessions: z.boolean().optional().default(false),
+  })
+  .strict();
+
+const ADMIN_PROFILE_PROJECTION = {
+  _id: 1,
+  id: 1,
+  name: 1,
+  email: 1,
+  image: 1,
+  phone: 1,
+  bio: 1,
+  role: 1,
+  accountStatus: 1,
+  createdAt: 1,
+  updatedAt: 1,
+} as const;
+
+function publicAdminProfile(user: Record<string, any>) {
+  return {
+    id: canonicalUserId(user),
+    name: typeof user.name === "string" ? user.name : "",
+    email: typeof user.email === "string" ? user.email : "",
+    image: typeof user.image === "string" ? user.image : "",
+    phone: typeof user.phone === "string" ? user.phone : "",
+    bio: typeof user.bio === "string" ? user.bio : "",
+    role: user.role === "admin" ? "admin" : String(user.role ?? ""),
+    accountStatus:
+      user.accountStatus === "active" ? "active" : String(user.accountStatus ?? "inactive"),
+    createdAt: user.createdAt ?? null,
+    updatedAt: user.updatedAt ?? null,
+  };
+}
+
+async function requireActiveAdminRecord(userId: string) {
+  const dbUser = await usersCollection.findOne(userIdentityFilter(userId), {
+    projection: ADMIN_PROFILE_PROJECTION,
+  });
+
+  if (!dbUser) {
+    throw new AppError(404, "Admin user record not found.");
+  }
+
+  if (dbUser.role !== "admin") {
+    throw new AppError(
+      403,
+      "Admin role is required to access this resource.",
+      "FORBIDDEN",
+    );
+  }
+
+  if (dbUser.accountStatus !== "active") {
+    throw new AppError(
+      403,
+      "Only an active Admin account can access this resource.",
+      "ACCOUNT_INACTIVE",
+    );
+  }
+
+  return dbUser;
+}
+
+function getApiErrorCode(error: APIError): string {
+  if (error.body && typeof error.body === "object" && "code" in error.body) {
+    return String((error.body as { code?: unknown }).code ?? "");
+  }
+  return "";
+}
+
+function forwardSetCookies(source: Headers | undefined, target: import("express").Response): void {
+  if (!source) return;
+  const setCookies =
+    typeof source.getSetCookie === "function"
+      ? source.getSetCookie()
+      : [];
+
+  if (setCookies.length > 0) {
+    for (const cookie of setCookies) {
+      target.append("Set-Cookie", cookie);
+    }
+    return;
+  }
+
+  const single = source.get("set-cookie");
+  if (single) {
+    target.append("Set-Cookie", single);
+  }
+}
+
 let bootstrapInFlight = false;
 
 // ========================================
@@ -474,6 +629,356 @@ adminRouter.post(
     } finally {
       bootstrapInFlight = false;
     }
+  },
+);
+
+// ========================================
+// 3c. Admin Profile & Account Security
+// ========================================
+
+adminRouter.get("/profile", async (req, res) => {
+  const dbUser = await requireActiveAdminRecord(req.authUser!.id);
+
+  res.json({
+    success: true,
+    data: publicAdminProfile(dbUser),
+  });
+});
+
+adminRouter.patch("/profile", async (req, res) => {
+  assertTrustedOrigin(req);
+
+  const dbUser = await requireActiveAdminRecord(req.authUser!.id);
+  const patch = adminProfileUpdateSchema.parse(req.body);
+
+  if (!Object.keys(patch).length) {
+    throw new AppError(400, "No valid profile fields provided.");
+  }
+
+  const safeSet: Record<string, unknown> = {
+    updatedAt: new Date(),
+  };
+
+  if (patch.name !== undefined) safeSet.name = patch.name;
+  if (patch.image !== undefined) safeSet.image = patch.image;
+  if (patch.phone !== undefined) safeSet.phone = patch.phone;
+  if (patch.bio !== undefined) safeSet.bio = patch.bio;
+
+  const result = await usersCollection.updateOne(
+    { _id: dbUser._id },
+    { $set: safeSet },
+  );
+
+  if (result.matchedCount !== 1) {
+    throw new AppError(404, "Admin user record not found.");
+  }
+
+  const updated = await requireActiveAdminRecord(req.authUser!.id);
+
+  res.json({
+    success: true,
+    message: "Profile updated successfully.",
+    data: publicAdminProfile(updated),
+  });
+});
+
+adminRouter.get("/security", async (req, res) => {
+  const dbUser = await requireActiveAdminRecord(req.authUser!.id);
+  const headers = fromNodeHeaders(req.headers);
+
+  const [accounts, currentSession] = await Promise.all([
+    auth.api.listUserAccounts({ headers }),
+    auth.api.getSession({ headers }),
+  ]);
+
+  const currentToken = currentSession?.session?.token ?? "";
+  const providers = accounts.map((account) => ({
+    id: account.id,
+    providerId: account.providerId,
+    createdAt: account.createdAt ?? null,
+    updatedAt: account.updatedAt ?? null,
+  }));
+
+  const hasGoogle = accounts.some((account) => account.providerId === "google");
+  const hasPassword = accounts.some(
+    (account) => account.providerId === "credential",
+  );
+
+  let sessions: Array<{
+    id: string;
+    isCurrent: boolean;
+    createdAt: Date | string;
+    updatedAt: Date | string;
+    expiresAt: Date | string;
+    ipAddress: string | null;
+    userAgent: string | null;
+  }> = [];
+  let sessionsRequireFreshLogin = false;
+  let otherSessionCount = 0;
+
+  try {
+    const activeSessions = await auth.api.listSessions({ headers });
+    sessions = activeSessions
+      .map((session) => ({
+        id: session.id,
+        isCurrent: Boolean(currentToken && session.token === currentToken),
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        expiresAt: session.expiresAt,
+        ipAddress: session.ipAddress ?? null,
+        userAgent: session.userAgent ?? null,
+      }))
+      .sort((a, b) => {
+        if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+        return (
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      });
+
+    otherSessionCount = sessions.filter((session) => !session.isCurrent).length;
+  } catch (error) {
+    if (
+      error instanceof APIError &&
+      getApiErrorCode(error) === "SESSION_NOT_FRESH"
+    ) {
+      sessionsRequireFreshLogin = true;
+      const now = new Date();
+      const totalActive = await sessionsCollection.countDocuments({
+        ...sessionUserIdFilter(dbUser._id),
+        expiresAt: { $gt: now },
+      });
+      otherSessionCount = Math.max(0, totalActive - (currentToken ? 1 : 0));
+    } else {
+      throw error;
+    }
+  }
+
+  const configuredEmail = env.ADMIN_EMAIL.trim().toLowerCase();
+  const bootstrapEligible = Boolean(
+    configuredEmail &&
+      String(dbUser.email ?? "").trim().toLowerCase() === configuredEmail &&
+      !hasPassword,
+  );
+
+  res.json({
+    success: true,
+    data: {
+      authMethods: {
+        hasGoogle,
+        hasPassword,
+        providers,
+      },
+      sessions,
+      sessionsRequireFreshLogin,
+      otherSessionCount,
+      bootstrapEligible,
+    },
+  });
+});
+
+adminRouter.post(
+  "/security/password",
+  passwordChangeLimiter,
+  async (req, res) => {
+    assertTrustedOrigin(req);
+    await requireActiveAdminRecord(req.authUser!.id);
+
+    const body = adminPasswordChangeSchema.parse(req.body);
+
+    if (!isStrongPassword(body.newPassword)) {
+      throw new AppError(
+        400,
+        "New password must be 6-128 characters and contain uppercase and lowercase letters.",
+        "WEAK_PASSWORD",
+      );
+    }
+
+    if (body.currentPassword === body.newPassword) {
+      throw new AppError(
+        400,
+        "New password must be different from your current password.",
+        "PASSWORD_UNCHANGED",
+      );
+    }
+
+    const headers = fromNodeHeaders(req.headers);
+    const accounts = await auth.api.listUserAccounts({ headers });
+
+    if (!accounts.some((account) => account.providerId === "credential")) {
+      throw new AppError(
+        400,
+        "Password login is not enabled for this account yet.",
+        "CREDENTIAL_ACCOUNT_NOT_FOUND",
+      );
+    }
+
+    try {
+      const result = await auth.api.changePassword({
+        body: {
+          currentPassword: body.currentPassword,
+          newPassword: body.newPassword,
+          revokeOtherSessions: body.revokeOtherSessions,
+        },
+        headers,
+        returnHeaders: true,
+      });
+
+      forwardSetCookies(result.headers, res);
+    } catch (error) {
+      if (error instanceof APIError) {
+        const code = getApiErrorCode(error);
+
+        if (code === "INVALID_PASSWORD") {
+          throw new AppError(
+            400,
+            "Current password is incorrect.",
+            "INVALID_PASSWORD",
+          );
+        }
+
+        if (code === "CREDENTIAL_ACCOUNT_NOT_FOUND") {
+          throw new AppError(
+            400,
+            "Password login is not enabled for this account yet.",
+            code,
+          );
+        }
+
+        if (error.statusCode === 401) {
+          throw new AppError(
+            401,
+            "Please log in again before changing your password.",
+            "UNAUTHENTICATED",
+          );
+        }
+
+        throw new AppError(
+          400,
+          error.message || "Could not change password.",
+          code || "CHANGE_PASSWORD_FAILED",
+        );
+      }
+
+      throw error;
+    }
+
+    logger.info(
+      {
+        userId: req.authUser!.id,
+        action: "admin_password_changed",
+        revokedOtherSessions: body.revokeOtherSessions,
+      },
+      "Admin password updated",
+    );
+
+    res.json({
+      success: true,
+      message: body.revokeOtherSessions
+        ? "Password changed and other active sessions were revoked."
+        : "Password changed successfully.",
+    });
+  },
+);
+
+adminRouter.post(
+  "/security/sessions/revoke-others",
+  sessionActionLimiter,
+  async (req, res) => {
+    assertTrustedOrigin(req);
+    await requireActiveAdminRecord(req.authUser!.id);
+
+    const headers = fromNodeHeaders(req.headers);
+
+    try {
+      await auth.api.revokeOtherSessions({ headers });
+    } catch (error) {
+      if (error instanceof APIError) {
+        throw new AppError(
+          error.statusCode === 401 ? 401 : 400,
+          error.message || "Could not revoke other sessions.",
+          getApiErrorCode(error) || "REVOKE_SESSIONS_FAILED",
+        );
+      }
+      throw error;
+    }
+
+    logger.info(
+      { userId: req.authUser!.id, action: "admin_other_sessions_revoked" },
+      "Admin revoked other active sessions",
+    );
+
+    res.json({
+      success: true,
+      message: "All other active sessions have been revoked.",
+    });
+  },
+);
+
+adminRouter.post(
+  "/security/sessions/:sessionId/revoke",
+  sessionActionLimiter,
+  async (req, res) => {
+    assertTrustedOrigin(req);
+    await requireActiveAdminRecord(req.authUser!.id);
+
+    const sessionId = req.params.sessionId;
+    if (typeof sessionId !== "string" || !sessionId.trim()) {
+      throw new AppError(400, "Invalid session identifier.");
+    }
+
+    const headers = fromNodeHeaders(req.headers);
+    const currentSession = await auth.api.getSession({ headers });
+    const currentToken = currentSession?.session?.token ?? "";
+
+    let activeSessions;
+    try {
+      activeSessions = await auth.api.listSessions({ headers });
+    } catch (error) {
+      if (
+        error instanceof APIError &&
+        getApiErrorCode(error) === "SESSION_NOT_FRESH"
+      ) {
+        throw new AppError(
+          403,
+          "Please sign in again to revoke individual sessions.",
+          "SESSION_NOT_FRESH",
+        );
+      }
+      throw error;
+    }
+
+    const target = activeSessions.find((session) => session.id === sessionId);
+
+    if (!target) {
+      throw new AppError(404, "Active session not found.");
+    }
+
+    if (currentToken && target.token === currentToken) {
+      throw new AppError(
+        400,
+        "You cannot revoke your current session from this screen. Use Log out instead.",
+        "CANNOT_REVOKE_CURRENT_SESSION",
+      );
+    }
+
+    await auth.api.revokeSession({
+      body: { token: target.token },
+      headers,
+    });
+
+    logger.info(
+      {
+        userId: req.authUser!.id,
+        action: "admin_session_revoked",
+        revokedSessionId: target.id,
+      },
+      "Admin revoked an active session",
+    );
+
+    res.json({
+      success: true,
+      message: "Session revoked successfully.",
+    });
   },
 );
 
