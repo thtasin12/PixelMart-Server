@@ -1,12 +1,18 @@
 
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import rateLimit from "express-rate-limit";
+import { fromNodeHeaders } from "better-auth/node";
+import { APIError } from "better-auth/api";
 
 import {
   authDb,
   mongoClient,
 } from "../../config/mongo-client.js";
+import { auth } from "../../config/auth.js";
+import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
 
 import {
   requireAuth,
@@ -16,6 +22,7 @@ import {
 import { Product } from "../../models/product.model.js";
 import { MarketplaceRecord } from "../../models/marketplace-record.model.js";
 import { AppError } from "../../shared/app-error.js";
+import { isStrongPassword } from "../../shared/password-policy.js";
 import {
   canonicalUserId,
   isHexObjectId,
@@ -28,6 +35,94 @@ export const adminRouter = Router();
 const usersCollection = authDb.collection<any>("user");
 const sessionsCollection = authDb.collection<any>("session");
 const recordsCollection = authDb.collection<any>("marketplacerecords");
+
+const trustedOriginSet = new Set(
+  env.CLIENT_ORIGIN.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .flatMap((origin) => {
+      try {
+        return [new URL(origin).origin];
+      } catch {
+        return [];
+      }
+    }),
+);
+
+function assertTrustedOrigin(req: Request): void {
+  const secFetchSite = req.get("sec-fetch-site")?.trim().toLowerCase();
+
+  if (secFetchSite === "cross-site") {
+    throw new AppError(
+      403,
+      "Cross-site requests are not allowed.",
+      "INVALID_ORIGIN",
+    );
+  }
+
+  const originHeader = req.get("origin")?.trim();
+
+  if (originHeader) {
+    let normalizedOrigin = "";
+
+    try {
+      normalizedOrigin = new URL(originHeader).origin;
+    } catch {
+      throw new AppError(403, "Invalid request origin.", "INVALID_ORIGIN");
+    }
+
+    if (!trustedOriginSet.has(normalizedOrigin)) {
+      throw new AppError(
+        403,
+        "Request origin is not allowed.",
+        "INVALID_ORIGIN",
+      );
+    }
+
+    return;
+  }
+
+  const refererHeader = req.get("referer")?.trim();
+
+  if (refererHeader) {
+    let refererOrigin = "";
+
+    try {
+      refererOrigin = new URL(refererHeader).origin;
+    } catch {
+      throw new AppError(403, "Invalid request referer.", "INVALID_ORIGIN");
+    }
+
+    if (!trustedOriginSet.has(refererOrigin)) {
+      throw new AppError(
+        403,
+        "Request origin is not allowed.",
+        "INVALID_ORIGIN",
+      );
+    }
+
+    return;
+  }
+
+  throw new AppError(
+    403,
+    "A trusted Origin or Referer header is required.",
+    "MISSING_ORIGIN",
+  );
+}
+
+const bootstrapPasswordLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many password setup attempts. Please try again later.",
+  },
+});
+
+let bootstrapInFlight = false;
 
 // ========================================
 // 1. Safe User Update Helper
@@ -154,6 +249,232 @@ async function updateUserSafely(
 adminRouter.use(
   requireAuth,
   allowRoles("admin"),
+);
+
+// ========================================
+// 3b. One-Time Admin Password Bootstrap
+// ========================================
+
+adminRouter.get("/bootstrap-password/status", async (req, res) => {
+  const configuredEmail = env.ADMIN_EMAIL.trim().toLowerCase();
+  const configured = Boolean(configuredEmail && env.ADMIN_PASSWORD);
+
+  const dbUser = await usersCollection.findOne(
+    userIdentityFilter(req.authUser!.id),
+    {
+      projection: {
+        email: 1,
+        role: 1,
+        accountStatus: 1,
+      },
+    },
+  );
+
+  const userEmail = String(dbUser?.email ?? req.authUser!.email ?? "")
+    .trim()
+    .toLowerCase();
+
+  const eligible = Boolean(
+    dbUser &&
+      configuredEmail &&
+      userEmail === configuredEmail &&
+      dbUser.role === "admin" &&
+      dbUser.accountStatus === "active",
+  );
+
+  if (!eligible) {
+    res.json({
+      success: true,
+      data: {
+        configured,
+        eligible: false,
+        hasPassword: false,
+        hasGoogle: false,
+      },
+    });
+    return;
+  }
+
+  const headers = fromNodeHeaders(req.headers);
+  const accounts = await auth.api.listUserAccounts({ headers });
+
+  res.json({
+    success: true,
+    data: {
+      configured,
+      eligible: true,
+      hasPassword: accounts.some((account) => account.providerId === "credential"),
+      hasGoogle: accounts.some((account) => account.providerId === "google"),
+    },
+  });
+});
+
+adminRouter.post(
+  "/bootstrap-password",
+  bootstrapPasswordLimiter,
+  async (req, res) => {
+    assertTrustedOrigin(req);
+
+    if (
+      req.body &&
+      typeof req.body === "object" &&
+      Object.keys(req.body as Record<string, unknown>).length > 0
+    ) {
+      throw new AppError(
+        400,
+        "This endpoint does not accept a request body.",
+        "UNEXPECTED_BODY",
+      );
+    }
+
+    const configuredEmail = env.ADMIN_EMAIL.trim().toLowerCase();
+    const adminPassword = env.ADMIN_PASSWORD;
+
+    if (!configuredEmail || !adminPassword) {
+      throw new AppError(
+        503,
+        "Admin password setup is not configured on the server.",
+        "BOOTSTRAP_UNAVAILABLE",
+      );
+    }
+
+    if (!isStrongPassword(adminPassword)) {
+      throw new AppError(
+        500,
+        "Configured ADMIN_PASSWORD must be 6-128 characters and include uppercase and lowercase letters.",
+        "WEAK_ADMIN_PASSWORD",
+      );
+    }
+
+    const sessionEmail = req.authUser!.email.trim().toLowerCase();
+
+    if (sessionEmail !== configuredEmail) {
+      throw new AppError(
+        403,
+        "Only the configured Admin account can enable password login.",
+        "FORBIDDEN",
+      );
+    }
+
+    const dbUser = await usersCollection.findOne(
+      userIdentityFilter(req.authUser!.id),
+      {
+        projection: {
+          email: 1,
+          role: 1,
+          accountStatus: 1,
+        },
+      },
+    );
+
+    if (!dbUser) {
+      throw new AppError(404, "Admin user record not found.");
+    }
+
+    if (String(dbUser.email ?? "").trim().toLowerCase() !== configuredEmail) {
+      throw new AppError(
+        403,
+        "Only the configured Admin account can enable password login.",
+        "FORBIDDEN",
+      );
+    }
+
+    if (dbUser.role !== "admin") {
+      throw new AppError(
+        403,
+        "Admin role is required to enable password login.",
+        "FORBIDDEN",
+      );
+    }
+
+    if (dbUser.accountStatus !== "active") {
+      throw new AppError(
+        403,
+        "Only an active Admin account can enable password login.",
+        "ACCOUNT_INACTIVE",
+      );
+    }
+
+    if (bootstrapInFlight) {
+      throw new AppError(
+        409,
+        "Admin password setup is already in progress. Please wait.",
+        "BOOTSTRAP_IN_PROGRESS",
+      );
+    }
+
+    bootstrapInFlight = true;
+
+    try {
+      const headers = fromNodeHeaders(req.headers);
+      const accounts = await auth.api.listUserAccounts({ headers });
+
+      if (accounts.some((account) => account.providerId === "credential")) {
+        throw new AppError(
+          409,
+          "Password login is already enabled for this Admin account.",
+          "PASSWORD_ALREADY_SET",
+        );
+      }
+
+      try {
+        await auth.api.setPassword({
+          body: {
+            newPassword: adminPassword,
+          },
+          headers,
+        });
+      } catch (error) {
+        if (error instanceof APIError) {
+          const code =
+            error.body && typeof error.body === "object" && "code" in error.body
+              ? String((error.body as { code?: unknown }).code)
+              : "";
+
+          if (code === "PASSWORD_ALREADY_SET") {
+            throw new AppError(
+              409,
+              "Password login is already enabled for this Admin account.",
+              "PASSWORD_ALREADY_SET",
+            );
+          }
+
+          if (error.statusCode === 401) {
+            throw new AppError(
+              401,
+              "Please log in again before enabling password login.",
+              "UNAUTHENTICATED",
+            );
+          }
+
+          throw new AppError(
+            400,
+            error.message || "Could not enable password login.",
+            code || "SET_PASSWORD_FAILED",
+          );
+        }
+
+        throw error;
+      }
+
+      logger.info(
+        { userId: req.authUser!.id, action: "admin_password_bootstrapped" },
+        "Admin email/password credential enabled",
+      );
+
+      res.status(200).json({
+        success: true,
+        message:
+          "Email & password login has been enabled for your Admin account. Your Google login remains active.",
+        data: {
+          hasPassword: true,
+          hasGoogle: accounts.some((account) => account.providerId === "google"),
+        },
+      });
+    } finally {
+      bootstrapInFlight = false;
+    }
+  },
 );
 
 // ========================================

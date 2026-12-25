@@ -18,6 +18,8 @@ const envSchema = z.object({
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]),
     BETTER_AUTH_SECRET: z.string().min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     BETTER_AUTH_URL: z.string().url(),
+    ADMIN_EMAIL: z.string().trim().toLowerCase().optional().default(""),
+    ADMIN_PASSWORD: z.string().optional().default(""),
     GOOGLE_CLIENT_ID: z.string(),
     GOOGLE_CLIENT_SECRET: z.string(),
     GEMINI_API_KEY: z.string(),
