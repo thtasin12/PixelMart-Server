@@ -397,18 +397,12 @@ async function updateUserSafely(
   return { id: updatedCanonicalId };
 }
 
-// ========================================
-// 3. Admin Authentication
-// ========================================
 
 adminRouter.use(
   requireAuth,
   allowRoles("admin"),
 );
 
-// ========================================
-// 3b. One-Time Admin Password Bootstrap
-// ========================================
 
 adminRouter.get("/bootstrap-password/status", async (req, res) => {
   const configuredEmail = env.ADMIN_EMAIL.trim().toLowerCase();
@@ -630,11 +624,7 @@ adminRouter.post(
       bootstrapInFlight = false;
     }
   },
-);
-
-// ========================================
-// 3c. Admin Profile & Account Security
-// ========================================
+)
 
 adminRouter.get("/profile", async (req, res) => {
   const dbUser = await requireActiveAdminRecord(req.authUser!.id);
@@ -982,10 +972,6 @@ adminRouter.post(
   },
 );
 
-// ========================================
-// 4. Admin Overview
-// ========================================
-
 adminRouter.get("/overview", async (_req, res) => {
   const [
     users,
@@ -1131,9 +1117,6 @@ adminRouter.get("/overview", async (_req, res) => {
   });
 });
 
-// ========================================
-// 5. Product Management
-// ========================================
 
 adminRouter.get("/products", async (req, res) => {
   const status =
@@ -1155,9 +1138,6 @@ adminRouter.get("/products", async (req, res) => {
   });
 });
 
-// ========================================
-// 6. Product Moderation
-// ========================================
 
 adminRouter.patch(
   "/products/:id/moderate",
@@ -1213,9 +1193,6 @@ adminRouter.patch(
   },
 );
 
-// ========================================
-// 7. Delete Product
-// ========================================
 
 adminRouter.delete(
   "/products/:id",
@@ -1254,9 +1231,6 @@ adminRouter.delete(
   },
 );
 
-// ========================================
-// 8. Seller Applications
-// ========================================
 
 adminRouter.get(
   "/seller-applications",
@@ -1275,9 +1249,6 @@ adminRouter.get(
   },
 );
 
-// ========================================
-// 9. Approve / Reject Seller Application
-// ========================================
 
 adminRouter.patch(
   "/seller-applications/:id",
@@ -1317,10 +1288,6 @@ adminRouter.patch(
         if (!application) {
           throw new AppError(404, "Seller application not found.");
         }
-
-        // ====================================
-        // Approve Seller (atomic)
-        // ====================================
 
         if (body.action === "approve") {
           if (application.status === "rejected") {
@@ -1478,10 +1445,6 @@ adminRouter.patch(
           return;
         }
 
-        // ====================================
-        // Reject Seller (atomic)
-        // ====================================
-
         if (application.status !== "pending") {
           throw new AppError(
             409,
@@ -1536,11 +1499,7 @@ adminRouter.patch(
       data: responsePayload,
     });
   },
-);
-
-// ========================================
-// 10. User Management
-// ========================================
+)
 
 adminRouter.get("/users", async (req, res) => {
   const page = Math.max(
@@ -1590,10 +1549,6 @@ adminRouter.get("/users", async (req, res) => {
   });
 });
 
-// ========================================
-// 11. Change User Role
-// ========================================
-
 adminRouter.patch(
   "/users/:id/role",
   async (req, res) => {
@@ -1631,9 +1586,6 @@ adminRouter.patch(
   },
 );
 
-// ========================================
-// 12. Block / Activate User
-// ========================================
 
 adminRouter.patch(
   "/users/:id/status",
@@ -1669,9 +1621,6 @@ adminRouter.patch(
   },
 );
 
-// ========================================
-// 13. Order Management
-// ========================================
 
 adminRouter.get("/orders", async (req, res) => {
   const q =
@@ -1758,9 +1707,6 @@ adminRouter.get("/orders", async (req, res) => {
   });
 });
 
-// ========================================
-// 14. Payment Management
-// ========================================
 
 adminRouter.get("/payments", async (req, res) => {
   const q =
@@ -1875,9 +1821,6 @@ adminRouter.get("/payments", async (req, res) => {
   });
 });
 
-// ========================================
-// 15. Review Management
-// ========================================
 
 adminRouter.get("/reviews", async (_req, res) => {
   const reviews = await MarketplaceRecord.find({
@@ -1893,9 +1836,6 @@ adminRouter.get("/reviews", async (_req, res) => {
   });
 });
 
-// ========================================
-// 16. Delete Review
-// ========================================
 
 adminRouter.delete(
   "/reviews/:id",

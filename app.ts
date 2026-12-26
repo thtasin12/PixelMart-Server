@@ -19,6 +19,9 @@ import { contactRouter } from "./modules/contact/contact.routes.js"
 import { healthRouter } from "./modules/health/health.routes.js"
 import { productsRouter } from "./modules/products/products.routes.js"
 import { sellersRouter } from "./modules/sellers/sellers.routes.js"
+
+import { reviewsRouter } from "./modules/reviews/reviews.routes.js"
+
 import { ordersRouter } from "./modules/orders/orders.routes.js"
 import { adminRouter } from "./modules/admin/admin.routes.js"
 import { paymentsRouter, stripeWebhookHandler } from "./modules/payments/payments.routes.js"
@@ -106,7 +109,9 @@ app.use("/api/v1/sellers", sellersRouter)
 
 app.use("/api/v1/orders", ordersRouter)
 
-app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/reviews", reviewsRouter)
+
+app.use("/api/v1/admin", adminRouter)
 
 app.use("/api/v1/payments", paymentsRouter)
 
