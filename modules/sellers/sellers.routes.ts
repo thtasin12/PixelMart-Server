@@ -7,6 +7,23 @@ import { authDb } from "../../config/mongo-client.js";
 
 import { requireAuth, allowRoles } from "../../middleware/auth.middleware.js";
 import { AppError } from "../../shared/app-error.js";
+import { canonicalUserId, userIdentityFilter } from "../../shared/user-identity.js";
+
+const HTML_PAGE_EXT_REGEX = /\.(html?|php|aspx?|jsp)$/i
+
+function sanitizePublicImageUrl(value: unknown): string {
+    if (typeof value !== "string") return ""
+    const trimmed = value.trim()
+    if (!trimmed) return ""
+    try {
+        const parsed = new URL(trimmed)
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return ""
+        if (HTML_PAGE_EXT_REGEX.test(parsed.pathname)) return ""
+        return parsed.toString()
+    } catch {
+        return ""
+    }
+}
 
 export const sellersRouter = Router()
 
@@ -104,7 +121,7 @@ sellersRouter.get("/creators/featured", async (_req, res) => {
         id: String(creator._id),
         name: String(creator.name ?? "Independent creator"),
         storeName: String(creator.storeName ?? creator.name ?? "Creator store"),
-        image: typeof creator.image === "string" ? creator.image : "",
+        image: sanitizePublicImageUrl(creator.image),
         publishedProductCount: countBySeller.get(String(creator._id))?.publishedProductCount ?? 0,
         totalSales: countBySeller.get(String(creator._id))?.totalSales ?? 0,
     })).filter((creator) => creator.publishedProductCount > 0)
@@ -120,44 +137,49 @@ sellersRouter.get("/creators/:sellerId", async (req, res) => {
     if (typeof sellerId !== "string" || sellerId.length < 8 || sellerId.length > 128) throw new AppError(400, "Invalid creator id.")
 
     const seller = await usersCollection.findOne(
-        { 
-            _id: sellerId, 
-            role: "seller", 
-            accountStatus: { 
-                $ne: "blocked" 
-            } 
+        {
+            ...userIdentityFilter(sellerId),
+            role: "seller",
+            accountStatus: {
+                $ne: "blocked"
+            }
         },
-        { 
-            projection: { 
-                name: 1, 
-                image: 1, 
-                storeName: 1, 
-                bio: 1, 
-                createdAt: 1 
-            } 
+        {
+            projection: {
+                _id: 1,
+                id: 1,
+                name: 1,
+                image: 1,
+                storeName: 1,
+                bio: 1,
+                createdAt: 1
+            }
         },
     )
 
     if (!seller) throw new AppError(404, "Creator profile not found.")
 
-    const products = await Product.find({ 
-        sellerId, 
-        status: "approved" 
-    }).sort({ 
-        createdAt: -1 
+    const resolvedSellerId = canonicalUserId(seller)
+    const sellerIdCandidates = [...new Set([sellerId, String(seller._id), resolvedSellerId].filter(Boolean))]
+
+    const products = await Product.find({
+        sellerId: { $in: sellerIdCandidates },
+        status: "approved"
+    }).sort({
+        createdAt: -1
     }).select("-storageKey").limit(48).lean()
 
-    res.json({ 
-        success: true, 
-        data: { 
-            id: String(seller._id), 
-            name: seller.name, 
-            image: seller.image ?? "", 
-            storeName: seller.storeName ?? seller.name, 
-            bio: seller.bio ?? "", 
-            createdAt: seller.createdAt, 
-            productCount: products.length, 
-            products 
-        } 
+    res.json({
+        success: true,
+        data: {
+            id: resolvedSellerId,
+            name: seller.name,
+            image: sanitizePublicImageUrl(seller.image),
+            storeName: seller.storeName ?? seller.name,
+            bio: seller.bio ?? "",
+            createdAt: seller.createdAt,
+            productCount: products.length,
+            products
+        }
     })
 })
